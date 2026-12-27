@@ -256,7 +256,7 @@
   }
 
   /* Switch visible page and update navigation state. */
-  function navigate(view) { activeView = view; $$('.sidebar .nav-link').forEach(link => link.classList.toggle('active', link.dataset.view === view)); $('#pageTitle').textContent = view === 'dashboard' ? 'Dashboard' : modules[view].title; closeSidebar(); renderCurrent(); }
+  function navigate(view) { activeView = view; $('.sidebar .nav-link').forEach(link => link.classList.toggle('active', link.dataset.view === view)); $('#pageTitle').textContent = view === 'dashboard' ? 'Dashboard' : view === 'reports' ? 'Reports & Analytics' : (modules[view]?.title || 'Dashboard'); closeSidebar(); renderCurrent(); }
   function renderCurrent() { if (activeView === 'dashboard') renderDashboard(); else if (activeView === 'reports') renderReports(); else renderModule(activeView); }
   function closeSidebar() { $('#sidebar').classList.remove('open'); $('#sidebarBackdrop').classList.remove('show'); }
 
