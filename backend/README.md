@@ -32,6 +32,8 @@ Set the API service's GitHub source to this repository and its root directory to
 
 The API initializes tables in the configured database and adds demo accounts and schedules on startup. `GET /api/health` returns HTTP 503 until the schema is initialized and returns HTTP 200 only while MySQL can answer a query. The hosted frontend uses the Railway public API domain in `assets/js/api.js`. Keep this domain attached to the API service, or update the frontend configuration if the domain changes. Use synthetic records in the public college demo.
 
+For a MySQL instance with its own CA, set the API variable `DB_TLS_CA_BASE64` to the base64-encoded CA certificate from that instance. MySQL2 uses that CA to validate the server's certificate over TLS. Refresh the API variable if the database CA changes.
+
 ## Authentication and Roles
 
 Use the token returned by login on protected requests:

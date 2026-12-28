@@ -3,6 +3,7 @@ require('dotenv').config();
 
 /* Create one shared MySQL connection pool for all API routes. */
 const databaseUrl = process.env.MYSQL_URL || process.env.DATABASE_URL;
+const certificate = process.env.DB_TLS_CA_BASE64;
 const connectionOptions = databaseUrl ? { uri: databaseUrl } : {
   host: process.env.DB_HOST || process.env.MYSQLHOST || '127.0.0.1',
   port: Number(process.env.DB_PORT || process.env.MYSQLPORT || 3306),
@@ -12,6 +13,7 @@ const connectionOptions = databaseUrl ? { uri: databaseUrl } : {
 };
 const pool = mysql.createPool({
   ...connectionOptions,
+  ...(certificate && { ssl: { ca: Buffer.from(certificate, 'base64').toString('utf8'), rejectUnauthorized: true } }),
   connectTimeout: 5000,
   waitForConnections: true,
   connectionLimit: 10,
