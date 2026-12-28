@@ -117,7 +117,7 @@ router.post('/', authorize('admin', 'doctor', 'patient'), asyncHandler(async (re
     res.status(201).json(rows[0]);
   } catch (error) {
     await connection.rollback();
-    if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ message: 'This appointment slot was just booked by another patient.' });
+    if (['ER_DUP_ENTRY', 'ER_LOCK_DEADLOCK'].includes(error.code)) return res.status(409).json({ message: 'This appointment slot was just booked by another patient.' });
     throw error;
   } finally { connection.release(); }
 }));
@@ -135,10 +135,11 @@ router.put('/:id/cancel', authorize('admin', 'doctor', 'patient'), asyncHandler(
 
 /* Reschedule an owned appointment through the same conflict-safe slot check. */
 router.put('/:id/reschedule', authorize('patient'), asyncHandler(async (req, res) => {
-  const [appointments] = await pool.execute('SELECT a.*, d.* FROM appointments a JOIN doctors d ON d.id = a.doctor_id JOIN patients p ON p.id = a.patient_id WHERE (a.id = ? OR a.appointment_id = ?) AND p.user_id = ?', [req.params.id, req.params.id, req.user.id]);
+  const [appointments] = await pool.execute('SELECT a.id, a.doctor_id FROM appointments a JOIN patients p ON p.id = a.patient_id WHERE (a.id = ? OR a.appointment_id = ?) AND p.user_id = ?', [req.params.id, req.params.id, req.user.id]);
   if (!appointments.length) return res.status(404).json({ message: 'Appointment not found.' });
   const current = appointments[0];
   const doctor = await findDoctor(req.body.doctorId || current.doctor_id);
+  if (!doctor) return res.status(400).json({ message: 'Choose a valid doctor.' });
   const validationError = await assertBookableSlot(doctor, req.body.date, req.body.time);
   if (validationError) return res.status(validationError.status).json({ message: validationError.message });
   const connection = await pool.getConnection();
@@ -152,7 +153,7 @@ router.put('/:id/reschedule', authorize('patient'), asyncHandler(async (req, res
     res.json(rows[0]);
   } catch (error) {
     await connection.rollback();
-    if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ message: 'This appointment slot was just booked by another patient.' });
+    if (['ER_DUP_ENTRY', 'ER_LOCK_DEADLOCK'].includes(error.code)) return res.status(409).json({ message: 'This appointment slot was just booked by another patient.' });
     throw error;
   } finally { connection.release(); }
 }));
@@ -160,10 +161,12 @@ router.put('/:id/reschedule', authorize('patient'), asyncHandler(async (req, res
 /* Update appointment details for staff while preserving slot conflict rules. */
 router.put('/:id', authorize('admin', 'doctor'), asyncHandler(async (req, res) => {
   const scope = doctorScope(req);
-  const [currentRows] = await pool.execute(`SELECT * FROM appointments WHERE (id = ? OR appointment_id = ?)${scope.clause}`, [req.params.id, req.params.id, ...scope.values]);
+  const [currentRows] = await pool.execute(`SELECT a.* FROM appointments a WHERE (a.id = ? OR a.appointment_id = ?)${scope.clause}`, [req.params.id, req.params.id, ...scope.values]);
   if (!currentRows.length) return res.status(404).json({ message: 'Appointment not found.' });
   const current = currentRows[0];
   const doctor = await findDoctor(req.body.doctorId || req.body.doctor || current.doctor_id);
+  if (!doctor) return res.status(400).json({ message: 'Choose a valid doctor.' });
+  if (req.user.role === 'doctor' && req.user.doctor && req.user.doctor.id !== doctor.id) return res.status(403).json({ message: 'Doctors can only update their own appointments.' });
   const date = req.body.date || String(current.appointment_date).slice(0, 10);
   const time = normalizeTime(req.body.time || current.appointment_time);
   if (doctor.id !== current.doctor_id || date !== String(current.appointment_date).slice(0, 10) || time !== normalizeTime(current.appointment_time)) {
@@ -181,7 +184,7 @@ router.put('/:id', authorize('admin', 'doctor'), asyncHandler(async (req, res) =
 /* Keep deletion available to staff for legacy dashboard compatibility. */
 router.delete('/:id', authorize('admin', 'doctor'), asyncHandler(async (req, res) => {
   const scope = doctorScope(req);
-  const [result] = await pool.execute(`DELETE FROM appointments WHERE (id = ? OR appointment_id = ?)${scope.clause}`, [req.params.id, req.params.id, ...scope.values]);
+  const [result] = await pool.execute(`DELETE a FROM appointments a WHERE (a.id = ? OR a.appointment_id = ?)${scope.clause}`, [req.params.id, req.params.id, ...scope.values]);
   if (!result.affectedRows) return res.status(404).json({ message: 'Appointment not found.' });
   res.json({ message: 'Appointment deleted successfully.' });
 }));

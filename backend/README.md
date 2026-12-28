@@ -24,7 +24,13 @@ npm install
 npm start
 ```
 
-Use `npm run dev` during development. The API runs at `http://localhost:5000` and serves the parent frontend directory. On first startup it creates demo administrator, doctor, patient, doctors, schedules, and sample operational records when they do not already exist.
+Use `npm run dev` during development. The API runs at `http://localhost:5000` and serves the parent frontend directory. On first startup it creates demo administrator, eight linked doctor accounts, the all-doctors demo account, the demo patient, schedules, and sample operational records when they do not already exist.
+
+## Railway deployment
+
+Set the API service's GitHub source to this repository and its root directory to `/backend`. In the Railway service settings, set the config file path to `/backend/railway.toml`. Use the existing MySQL service and volume in the same Railway environment. Add `MYSQL_URL=${{MySQL.MYSQL_URL}}` to the API service variables, substituting the actual database service name if it differs. Add a private, randomly generated `JWT_SECRET` when setting up a new API service. Retain the existing secret on an existing service.
+
+The API initializes tables in the configured database and adds demo accounts and schedules on startup. `GET /api/health` returns HTTP 503 until the schema is initialized and returns HTTP 200 only while MySQL can answer a query. The hosted frontend uses the Railway public API domain in `assets/js/api.js`. Keep this domain attached to the API service, or update the frontend configuration if the domain changes. Use synthetic records in the public college demo.
 
 ## Authentication and Roles
 

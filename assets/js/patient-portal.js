@@ -12,14 +12,24 @@
 
   function escapeHtml(value = '') { return String(value).replace(/[&<>'"]/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[character])); }
   function getRecords(name) { try { return JSON.parse(localStorage.getItem(`hms_${name}`) || '[]'); } catch (error) { return []; } }
-  function setRecords(name, records) { localStorage.setItem(`hms_${name}`, JSON.stringify(records)); window.HMS_API?.notifySync?.(`hms_${name}`); }
-  function logPortalActivity(text, icon = 'fa-calendar-check') { const activities = JSON.parse(localStorage.getItem('hmsActivities') || '[]'); activities.unshift({ text, icon, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }); localStorage.setItem('hmsActivities', JSON.stringify(activities.slice(0, 8))); window.HMS_API?.notifySync?.('hmsActivities'); }
+  function setRecords(name, records) { localStorage.setItem(`hms_${name}`, JSON.stringify(records)); }
+  function logPortalActivity(text, icon = 'fa-calendar-check') { const activities = JSON.parse(localStorage.getItem('hmsActivities') || '[]'); activities.unshift({ text, icon, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }); localStorage.setItem('hmsActivities', JSON.stringify(activities.slice(0, 8))); }
   function today() { return new Date().toISOString().slice(0, 10); }
+  function displayDate(value) {
+    const [year, month, day] = String(value || '').slice(0, 10).split('-');
+    return day ? `${day}/${month}/${year}` : '';
+  }
+  function bookingDate() {
+    const match = $('#patientDate').value.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (!match) return '';
+    const [, day, month, year] = match;
+    const value = `${year}-${month}-${day}`;
+    const date = new Date(`${value}T00:00:00Z`);
+    return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? '' : value;
+  }
   function timeValue(value) { return String(value || '').slice(0, 5); }
   function timeLabel(value) { const [hours, minutes] = timeValue(value).split(':').map(Number); if (!Number.isFinite(hours)) return '—'; const suffix = hours >= 12 ? 'PM' : 'AM'; return `${hours % 12 || 12}:${String(minutes).padStart(2, '0')} ${suffix}`; }
   function dateLabel(value) { if (!value) return '—'; const date = new Date(`${String(value).slice(0, 10)}T00:00:00`); return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }); }
-  function parseDisplayDate(value) { const match = String(value || '').trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/); if (!match) return ''; const [, day, month, year] = match; const date = new Date(`${year}-${month}-${day}T00:00:00`); if (date.getFullYear() !== Number(year) || date.getMonth() + 1 !== Number(month) || date.getDate() !== Number(day)) return ''; return `${year}-${month}-${day}`; }
-  function displayDate(value) { const match = String(value || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/); return match ? `${match[3]}/${match[2]}/${match[1]}` : ''; }
   function showAlert(message, type = 'success') { const alert = $('#patientBookingAlert'); alert.textContent = message; alert.dataset.type = type; alert.classList.add('show'); }
   function clearAlert() { $('#patientBookingAlert').classList.remove('show'); }
   function localAppointments() { const name = state.patient.name || profile.name || account.name; const phone = state.patient.phone || profile.phone || account.phone; return getRecords('appointments').filter((appointment) => appointment.patientAccountId === account.patientId || (appointment.patientPortal && (appointment.patient === name || appointment.phone === phone))); }
@@ -32,13 +42,18 @@
     return { patient: { patientId: account.patientId || localPatient.patientId || 'PATIENT-DEMO', name: account.name || profile.name || localPatient.name || 'Patient', phone: account.phone || profile.phone || localPatient.phone || '' }, appointments, laboratory: getRecords('laboratory').filter((item) => item.patientId === account.patientId || item.patient === localPatient.name), billing: getRecords('billing').filter((item) => item.patientId === account.patientId || item.patient === localPatient.name), prescriptions: getRecords('consultations').filter((item) => item.patientId === account.patientId && item.prescription) };
   }
 
-  async function loadPortalData() {
+  async function loadPortalData(refresh = false) {
     let summary;
-    try { summary = await window.HMS_API.get('/patient/summary'); state.backendAvailable = true; } catch (error) { summary = buildLocalSummary(); }
+    try { summary = await window.HMS_API.get('/patient/summary'); state.backendAvailable = true; } catch (error) {
+      if (refresh || state.backendAvailable) return;
+      summary = buildLocalSummary();
+    }
     Object.assign(state, summary);
-    try { state.doctors = mergeDoctors(await window.HMS_API.get('/doctors')); state.backendAvailable = true; } catch (error) { state.doctors = mergeDoctors(getRecords('doctors')); }
+    if (!refresh) {
+      try { state.doctors = await window.HMS_API.get('/doctors'); } catch (error) { state.doctors = mergeDoctors(getRecords('doctors')); }
+      populateDoctors();
+    }
     renderPatientIdentity();
-    populateDoctors();
     renderDashboardCards();
     renderAppointments();
     renderRecords();
@@ -67,12 +82,9 @@
       }
       loadAvailability();
     };
-    departmentSelect.addEventListener('change', renderDoctors);
-    doctorSelect.addEventListener('change', loadAvailability);
-    const dateInput = $('#patientDate');
-    dateInput.type = 'text'; dateInput.inputMode = 'numeric'; dateInput.maxLength = 10; dateInput.placeholder = 'DD/MM/YYYY'; dateInput.pattern = '\\d{2}/\\d{2}/\\d{4}'; dateInput.autocomplete = 'off'; dateInput.setAttribute('aria-label', 'Appointment date (DD/MM/YYYY)');
-    dateInput.closest('label').firstChild.textContent = 'Date (DD/MM/YYYY)';
-    dateInput.addEventListener('change', loadAvailability);
+    departmentSelect.onchange = renderDoctors;
+    doctorSelect.onchange = loadAvailability;
+    $('#patientDate').onchange = loadAvailability;
     renderDoctors();
   }
 
@@ -118,16 +130,25 @@
 
   async function loadAvailability() {
     const doctorReference = $('#patientDoctor').value;
-    const rawDate = $('#patientDate').value.trim();
-    const date = parseDisplayDate(rawDate);
+    const date = bookingDate();
     const slotsContainer = $('#appointmentSlots');
     state.selectedSlot = '';
-    if (rawDate && !date) { $('#slotStatus').textContent = 'Enter a valid date as DD/MM/YYYY.'; slotsContainer.innerHTML = '<div class="slot-placeholder unavailable"><i class="fa-solid fa-calendar-xmark"></i><span>Use a real date such as 24/09/2026.</span></div>'; return; }
+    if ($('#patientDate').value.trim() && !date) {
+      $('#slotStatus').textContent = 'Enter a valid date as DD/MM/YYYY.';
+      slotsContainer.replaceChildren();
+      return;
+    }
     if (!doctorReference || !date) { $('#slotStatus').textContent = 'Choose a doctor and date to see live slots.'; slotsContainer.innerHTML = '<div class="slot-placeholder"><i class="fa-regular fa-calendar"></i><span>Your available times will appear here.</span></div>'; return; }
     $('#slotStatus').textContent = 'Checking live availability...';
     let availability;
     const doctor = state.doctors.find((item) => String(item.doctorId || item.id || item.name) === String(doctorReference)) || state.doctors.find((item) => item.name === doctorReference);
-    try { availability = await window.HMS_API.get(`/appointments/availability?doctorId=${encodeURIComponent(doctor?.doctorId || doctor?.id || doctorReference)}&date=${encodeURIComponent(date)}`); state.backendAvailable = true; } catch (error) { availability = localAvailability(doctor, date); }
+    try {
+      availability = await window.HMS_API.get(`/appointments/availability?doctorId=${encodeURIComponent(doctor?.doctorId || doctor?.id || doctorReference)}&date=${encodeURIComponent(date)}`);
+    } catch (error) {
+      if (window.location.protocol !== 'file:') availability = { unavailable: true, unavailableReason: 'Live availability is unavailable. Refresh or change the date to retry.' };
+      else availability = localAvailability(doctor, date);
+    }
+    if ($('#patientDoctor').value !== doctorReference || bookingDate() !== date) return;
     if (availability.unavailable) { $('#slotStatus').textContent = availability.unavailableReason || 'The doctor is unavailable on this date.'; slotsContainer.innerHTML = '<div class="slot-placeholder unavailable"><i class="fa-solid fa-calendar-xmark"></i><span>This doctor is unavailable on this date. Please choose another date.</span></div>'; return; }
     const availableCount = availability.slots.filter((slot) => slot.available).length;
     $('#slotStatus').textContent = `${availableCount} slots available · ${dateLabel(date)}`;
@@ -148,8 +169,7 @@
 
   async function submitAppointment(event) {
     event.preventDefault();
-    const doctorReference = $('#patientDoctor').value; const date = parseDisplayDate($('#patientDate').value); const reason = $('#patientReason').value.trim();
-    if ($('#patientDate').value.trim() && !date) { showAlert('Enter the appointment date as DD/MM/YYYY.', 'error'); return; }
+    const doctorReference = $('#patientDoctor').value; const date = bookingDate(); const reason = $('#patientReason').value.trim();
     if (!doctorReference || !date || !state.selectedSlot || !reason) { showAlert('Choose a doctor, date, available time, and reason before confirming.', 'error'); return; }
     const doctor = state.doctors.find((item) => String(item.doctorId || item.id || item.name) === String(doctorReference)) || state.doctors.find((item) => item.name === doctorReference);
     const payload = { doctorId: doctor?.doctorId || doctor?.id || doctorReference, date, time: state.selectedSlot, reason, patient: state.patient.patientId || account.patientId };
@@ -159,7 +179,10 @@
       state.backendAvailable = true;
     } catch (error) {
       if (error.status === 409) { await loadAvailability(); showConflictModal(); return; }
-      if (!error.isNetworkError && !error.isBackendUnavailable) { showAlert(error.message || 'Unable to save this appointment.', 'error'); return; }
+      if (window.location.protocol !== 'file:') {
+        showAlert(error.isNetworkError || error.isBackendUnavailable ? 'Booking could not be confirmed. Check My Appointments before retrying.' : error.message, 'error');
+        return;
+      }
       const existing = localAppointments();
       const conflict = existing.some((item) => String(item.doctorId || item.doctor) === String(payload.doctorId) && String(item.date).slice(0, 10) === date && timeValue(item.time) === state.selectedSlot && !['Cancelled', 'No Show'].includes(item.status) && String(item.appointmentId) !== String(state.rescheduleId));
       if (conflict) { await loadAvailability(); showConflictModal(); return; }
@@ -180,10 +203,10 @@
     const appointment = state.appointments.find((item) => String(item.id || item.appointmentId) === String(id));
     if (!appointment) return;
     if (action === 'view') { openDetails(appointment); return; }
-    if (action === 'reschedule') { state.rescheduleId = id; const doctor = state.doctors.find((item) => String(item.doctorId || item.id || item.name) === String(appointment.doctorId || appointment.doctor)); $('#patientDepartment').value = doctor?.department || appointment.department || ''; $('#patientDepartment').dispatchEvent(new Event('change')); $('#patientDate').value = displayDate(appointment.date); setTimeout(loadAvailability, 0); document.querySelector('#book-appointment').scrollIntoView({ behavior: 'smooth' }); showAlert('Choose a new available time to reschedule this appointment.'); return; }
+    if (action === 'reschedule') { state.rescheduleId = id; const doctor = state.doctors.find((item) => String(item.doctorId || item.id || item.name) === String(appointment.doctorId || appointment.doctor)); $('#patientDepartment').value = doctor?.department || appointment.department || ''; $('#patientDate').value = displayDate(appointment.date); $('#patientDepartment').dispatchEvent(new Event('change')); document.querySelector('#book-appointment').scrollIntoView({ behavior: 'smooth' }); showAlert('Choose a new available time to reschedule this appointment.'); return; }
     if (action === 'cancel' && !window.confirm('Cancel this appointment? Its time slot will become available again.')) return;
     if (action === 'cancel') {
-      try { await window.HMS_API.put(`/appointments/${encodeURIComponent(id)}/cancel`, {}); } catch (error) { if (!error.isNetworkError && !error.isBackendUnavailable) { showAlert(error.message, 'error'); return; } const updated = getRecords('appointments').map((item) => String(item.appointmentId || item.id) === String(id) ? { ...item, status: 'Cancelled' } : item); setRecords('appointments', updated); }
+      try { await window.HMS_API.put(`/appointments/${encodeURIComponent(id)}/cancel`, {}); } catch (error) { if (window.location.protocol !== 'file:') { showAlert(error.message, 'error'); return; } const updated = getRecords('appointments').map((item) => String(item.appointmentId || item.id) === String(id) ? { ...item, status: 'Cancelled' } : item); setRecords('appointments', updated); }
       logPortalActivity(`Patient cancelled appointment with ${appointment.doctor || 'the care team'}`, 'fa-calendar-xmark'); showAlert('Appointment cancelled. The slot is available again.'); await loadPortalData(); await loadAvailability();
     }
   }
@@ -191,6 +214,17 @@
   function bindEvents() {
     const menuToggle = $('#patientMenuToggle'); const patientNav = $('#patientNav'); menuToggle.addEventListener('click', () => { const open = patientNav.classList.toggle('open'); menuToggle.setAttribute('aria-expanded', String(open)); menuToggle.innerHTML = `<i class="fa-solid fa-${open ? 'xmark' : 'bars'}"></i>`; }); patientNav.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => { patientNav.classList.remove('open'); menuToggle.setAttribute('aria-expanded', 'false'); menuToggle.innerHTML = '<i class="fa-solid fa-bars"></i>'; }));
     $('#patientBookingForm').addEventListener('submit', submitAppointment);
+    const calendar = $('#patientDatePicker');
+    calendar.min = today();
+    calendar.addEventListener('change', () => {
+      $('#patientDate').value = displayDate(calendar.value);
+      loadAvailability();
+    });
+    $('#patientCalendarButton').addEventListener('click', () => {
+      calendar.value = bookingDate();
+      if (typeof calendar.showPicker === 'function') calendar.showPicker();
+      else calendar.focus();
+    });
     $('#patientAppointments').addEventListener('click', (event) => { const button = event.target.closest('[data-appointment-action]'); if (button) appointmentAction(button.dataset.appointmentAction, button.dataset.appointmentId); });
     $('#patientLogout').addEventListener('click', () => { localStorage.removeItem('hmsLoggedIn'); localStorage.removeItem('hmsRole'); localStorage.removeItem('hmsUser'); localStorage.removeItem('hmsPatientAccount'); window.HMS_API.setToken(); window.location.href = 'index.html'; });
     document.querySelectorAll('[data-close-patient-modal]').forEach((button) => button.addEventListener('click', () => closeModal('patientModal')));
@@ -199,11 +233,11 @@
   }
 
   bindEvents();
-  let syncRefreshTimer;
-  window.HMS_API?.subscribeSync?.(({ key }) => {
-    if (!['hms_appointments', 'hms_doctors', 'hms_laboratory', 'hms_billing', 'hms_consultations', 'hmsActivities'].includes(key)) return;
-    clearTimeout(syncRefreshTimer);
-    syncRefreshTimer = setTimeout(() => loadPortalData(), 150);
+  async function refreshPatientPortal() {
+    if (!document.hidden) await loadPortalData(true);
+    window.setTimeout(refreshPatientPortal, 5000);
+  }
+  loadPortalData().then(() => {
+    if (window.location.protocol !== 'file:') window.setTimeout(refreshPatientPortal, 5000);
   });
-  loadPortalData();
 })();

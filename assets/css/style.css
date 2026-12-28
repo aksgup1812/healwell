@@ -144,3 +144,8 @@ html[data-theme="dark"] .doctor-dashboard-page .consultation-grid textarea, html
 html[data-theme="dark"] .doctor-dashboard-page .doctor-modal { background:rgba(2,13,22,.7); }
 
 @media (max-width:720px) { .theme-toggle-compact [data-theme-label] { display:none; }.theme-toggle-compact { width:34px; height:34px; padding:0; }.theme-toggle-floating { top:12px; right:14px; }.premium-home .site-actions .theme-toggle [data-theme-label] { display:none; }.premium-home .site-actions .theme-toggle { width:34px; height:34px; padding:0; } }
+
+.patient-date-controls { position: relative; display: flex; align-items: center; gap: 6px; }
+.patient-date-controls #patientDate { min-width: 0; }
+.patient-date-controls #patientCalendarButton { flex: 0 0 auto; margin-top: 7px; padding: 8px; border: 1px solid var(--portal-line); border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
+.patient-date-controls .patient-native-calendar { position: absolute; right: 0; bottom: 0; width: 1px; opacity: 0; pointer-events: none; }

@@ -3,7 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const path = require('path');
-const fs = require('fs');
+const fs = require('fs/promises');
 const { pool, testConnection } = require('./db');
 const { authenticate } = require('./middleware/auth');
 
@@ -22,8 +22,16 @@ const doctorRoutes = require('./routes/doctor');
 const app = express();
 app.use(cors());
 app.use(express.json());
+let databaseReady = false;
 
-/* Verify the database and create a safe demo administrator/patient for first run. */
+async function initializeDatabase() {
+  const schema = await fs.readFile(path.join(__dirname, 'database.sql'), 'utf8');
+  const tables = schema.split(/;\s*/).map(statement => statement.trim())
+    .filter(statement => /^CREATE TABLE /i.test(statement));
+  for (const table of tables) await pool.query(table);
+}
+
+/* Verify the database and create safe demo administrator, doctor, and patient accounts for first run. */
 async function initializeDemoAccounts() {
   const [adminRows] = await pool.execute('SELECT id FROM users WHERE username = ?', ['admin']);
   if (!adminRows.length) await pool.execute('INSERT INTO users (username, password, role) VALUES (?, ?, ?)', ['admin', await bcrypt.hash('admin123', 10), 'admin']);
@@ -70,15 +78,6 @@ async function initializeDemoAccounts() {
   }
 }
 
-/* Create the complete schema automatically when the hosted MySQL database is new. */
-async function initializeDatabase() {
-  const schema = fs.readFileSync(path.join(__dirname, 'database.sql'), 'utf8')
-    .replace(/^CREATE DATABASE[^;]+;\s*/i, '')
-    .replace(/^USE [^;]+;\s*/i, '');
-  const statements = schema.split(/;\s*(?=CREATE TABLE)/i).map((statement) => statement.trim()).filter(Boolean);
-  for (const statement of statements) await pool.query(statement);
-}
-
 /* Apply additive schema changes when an older college-project database already exists. */
 async function ensureSchemaUpgrades() {
   const statements = [
@@ -99,7 +98,24 @@ async function ensureSchemaUpgrades() {
   }
 }
 
-app.get('/api/health', (req, res) => res.json({ status: 'ok', service: 'Heal Well Hospital API' }));
+app.get('/api/health', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    if (databaseReady) {
+      await testConnection();
+      return res.json({ status: 'ok', database: 'ready' });
+    }
+  } catch (error) {
+    console.error('MySQL health check failed:', error.code);
+  }
+  res.status(503).json({ status: 'unavailable', database: 'unavailable' });
+});
+
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  if (!databaseReady) return res.status(503).json({ message: 'The shared database is unavailable. Please try again shortly.' });
+  next();
+});
 app.use('/api/public', publicRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/patients', authenticate, patientsRoutes);
@@ -127,30 +143,34 @@ app.get('/api/dashboard', authenticate, async (req, res, next) => {
 });
 
 /* Serve the static Heal Well website from the same port as the API. */
-app.use(express.static(path.join(__dirname, '..')));
-app.get('/', (req, res) => res.sendFile(path.join(__dirname, '..', 'index.html')));
+const frontend = path.join(__dirname, '..');
+app.use('/assets', express.static(path.join(frontend, 'assets')));
+const pages = ['index.html', 'login.html', 'dashboard.html', 'patient-register.html', 'patient-portal.html', 'doctor-portal.html'];
+app.get(['/', ...pages.map(page => `/${page}`)], (req, res) => {
+  res.sendFile(req.path === '/' ? 'index.html' : req.path.slice(1), { root: frontend });
+});
 
 /* Convert unexpected errors into a consistent JSON response. */
 app.use((error, req, res, next) => { console.error(error); if (res.headersSent) return next(error); res.status(error.status || 500).json({ message: 'Server error.', detail: process.env.NODE_ENV === 'development' ? error.message : undefined }); });
 
-/* Start the website immediately, then initialize the hosted database without blocking health checks. */
-function start() {
+async function start() {
+  if (!process.env.JWT_SECRET) throw new Error('Set JWT_SECRET before starting the API.');
   const port = Number(process.env.PORT || 5000);
-  const server = app.listen(port, () => console.log(`Heal Well website and backend running at http://localhost:${port}`));
-  (async () => {
+  app.listen(port, '0.0.0.0', () => console.log(`Heal Well API listening on port ${port}`));
+  while (!databaseReady) {
     try {
       await testConnection();
       await initializeDatabase();
       await ensureSchemaUpgrades();
       await initializeDemoAccounts();
+      databaseReady = true;
       console.log('MySQL database connected. Demo accounts are ready.');
     } catch (error) {
-      console.error(`MySQL is unavailable: ${error.message}`);
-      console.error('The frontend will use LocalStorage fallback data until MySQL is configured.');
+      console.error('MySQL setup failed:', error.code || error.name);
+      await new Promise(resolve => setTimeout(resolve, 5000));
     }
-  })();
-  return server;
+  }
 }
 
-if (require.main === module) start();
+if (require.main === module) start().catch((error) => { console.error('Unable to start API:', error.message); process.exitCode = 1; });
 module.exports = { app, start };

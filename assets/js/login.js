@@ -40,6 +40,11 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
     authenticatedByApi = true;
     window.HMS_API.setToken(result.token);
   } catch (error) {
+    if (window.location.protocol !== 'file:') {
+      alert.textContent = error.status === 401 ? 'Invalid username, phone number, or password.' : 'The shared login service is unavailable. Please try again shortly.';
+      alert.classList.remove('d-none');
+      return;
+    }
     const accounts = {
       admin: { password: 'admin123', name: 'Administrator', role: 'admin' },
       doctor: { password: 'doctor123', name: 'Doctor', role: 'doctor', allBookings: true },
@@ -54,9 +59,8 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
     };
     const registeredPatients = JSON.parse(localStorage.getItem('hmsPatientAccounts') || '[]');
     const demoPatient = { password: 'patient123', name: 'Demo Patient', role: 'patient', patientId: 'PATIENT-DEMO', phone: '9999999999' };
-    const recognizedDoctorDemo = doctorDemoCredentials.some(([, username, demoPassword]) => username.toLowerCase() === accountKey && demoPassword === password) || (accountKey === 'doctor' && password === 'doctor123');
-    const canUseOfflineFallback = error.isNetworkError || error.isBackendUnavailable || (error.status === 401 && recognizedDoctorDemo);
-    account = canUseOfflineFallback ? (accounts[accountKey] || (normalizedPhone === demoPatient.phone ? demoPatient : registeredPatients.find((patient) => patient.phone === normalizedPhone || patient.phone === loginId))) : null;
+    window.HMS_API.setToken();
+    account = accounts[accountKey] || (normalizedPhone === demoPatient.phone ? demoPatient : registeredPatients.find((patient) => patient.phone === normalizedPhone || patient.phone === loginId));
   }
   if (account && (authenticatedByApi || password === account.password)) {
     localStorage.setItem('hmsLoggedIn', 'true');
@@ -72,4 +76,3 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
     alert.classList.remove('d-none');
   }
 });
-

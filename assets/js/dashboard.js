@@ -9,7 +9,7 @@
   const $$ = (selector, parent = document) => [...parent.querySelectorAll(selector)];
   const storeKey = (name) => `hms_${name}`;
   const getRecords = (name) => JSON.parse(localStorage.getItem(storeKey(name)) || '[]');
-  const setRecords = (name, data) => { localStorage.setItem(storeKey(name), JSON.stringify(data)); window.HMS_API?.notifySync?.(storeKey(name)); };
+  const setRecords = (name, data) => localStorage.setItem(storeKey(name), JSON.stringify(data));
   const apiPaths = { patients: '/patients', doctors: '/doctors', appointments: '/appointments', emergency: '/emergency', laboratory: '/laboratory', pharmacy: '/medicines', billing: '/billing' };
   const isPatientUser = localStorage.getItem('hmsRole') === 'patient';
   const escapeHtml = (value = '') => String(value).replace(/[&<>'"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char]));
@@ -67,7 +67,7 @@
     setRecords('laboratory', [{ testId: 'LAB-1001', patient: 'Priya Nair', testName: 'Complete Blood Count', status: 'Completed', result: 'Normal' }]);
     setRecords('pharmacy', [{ medicineId: 'MED-1001', medicineName: 'Paracetamol 500mg', company: 'Cipla', price: '4.50', quantity: '120' }, { medicineId: 'MED-1002', medicineName: 'Amoxicillin 250mg', company: 'Sun Pharma', price: '12.00', quantity: '55' }]);
     setRecords('billing', [{ billId: 'BIL-1001', patient: 'Aarav Sharma', consultationFee: '500', medicineFee: '250', laboratoryFee: '350', total: '1100', createdAt: new Date().toLocaleDateString('en-IN') }]);
-    localStorage.setItem('hmsActivities', JSON.stringify([{ text: 'System initialized with demo records', icon: 'fa-circle-check', time: 'Just now' }])); window.HMS_API?.notifySync?.('hmsActivities');
+    localStorage.setItem('hmsActivities', JSON.stringify([{ text: 'System initialized with demo records', icon: 'fa-circle-check', time: 'Just now' }]));
     localStorage.setItem('hmsSeeded', 'true');
   }
 
@@ -81,7 +81,7 @@
   function logActivity(text, icon = 'fa-pen-to-square') {
     const activities = JSON.parse(localStorage.getItem('hmsActivities') || '[]');
     activities.unshift({ text, icon, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
-    localStorage.setItem('hmsActivities', JSON.stringify(activities.slice(0, 8))); window.HMS_API?.notifySync?.('hmsActivities');
+    localStorage.setItem('hmsActivities', JSON.stringify(activities.slice(0, 8)));
     renderNotifications();
   }
 
@@ -146,13 +146,7 @@
     if (!window.HMS_API) return false;
     try {
       await window.HMS_API.get('/dashboard');
-      for (const [name, path] of Object.entries(apiPaths)) {
-        try {
-          setRecords(name, (await window.HMS_API.get(path)).map((record) => fromApiRecord(name, record)));
-        } catch (error) {
-          if (name !== 'emergency') throw error;
-        }
-      }
+      for (const [name, path] of Object.entries(apiPaths)) setRecords(name, (await window.HMS_API.get(path)).map((record) => fromApiRecord(name, record)));
       backendAvailable = true;
       return true;
     } catch (error) {
@@ -173,10 +167,7 @@
     if ((changed || (!available && !wasBackendAvailable)) && !adminModalOpen()) { renderCurrent(); renderNotifications(); }
   }
   function startLiveSync() {
-    const handleSync = ({ key }) => { if (!sharedDataKey(key)) return; if (key === 'hmsActivities') renderNotifications(); if (backendAvailable) refreshAdminData(); else if (!adminModalOpen()) renderCurrent(); };
-    window.hmsAdminSyncCleanup?.();
-    window.hmsAdminSyncCleanup = window.HMS_API?.subscribeSync?.(handleSync);
-    if (!window.hmsAdminSyncCleanup) window.addEventListener('storage', event => handleSync({ key: event.key }));
+    window.addEventListener('storage', event => { if (!sharedDataKey(event.key)) return; if (event.key === 'hmsActivities') renderNotifications(); if (backendAvailable) refreshAdminData(); else if (!adminModalOpen()) renderCurrent(); });
     clearInterval(window.hmsAdminSync);
     window.hmsAdminSync = setInterval(refreshAdminData, 5000);
   }
@@ -223,13 +214,13 @@
     const name = $('#recordModal').dataset.module; const config = modules[name]; const data = Object.fromEntries(new FormData(form).entries()); const records = getRecords(name);
     if (config.bill) data.total = ['consultationFee', 'medicineFee', 'laboratoryFee'].reduce((sum, key) => sum + Number(data[key] || 0), 0).toFixed(2);
     let savedData = data;
-    if (backendAvailable) {
+    if (window.location.protocol !== 'file:') {
       try {
         const response = activeEditId ? await window.HMS_API.put(`${apiPaths[name]}/${encodeURIComponent(activeEditId)}`, toApiRecord(name, data)) : await window.HMS_API.post(apiPaths[name], toApiRecord(name, data));
         savedData = fromApiRecord(name, response);
       } catch (error) {
-        if (!error.isNetworkError) { toast(error.message, 'dark'); return; }
-        backendAvailable = false;
+        toast(error.message, 'dark');
+        return;
       }
     }
     if (activeEditId) { const index = records.findIndex(item => item[config.id] === activeEditId); savedData[config.id] = activeEditId; savedData.createdAt = records[index]?.createdAt; records[index] = { ...records[index], ...savedData }; logActivity(`${config.singular} ${activeEditId} updated`); toast(`${config.singular} updated successfully.`); }
@@ -238,7 +229,7 @@
   });
 
   /* Confirm and delete a selected record. */
-  async function deleteRecord(name, id) { if (isPatientUser) { toast('Patient access cannot delete records.', 'dark'); return; } const config = modules[name]; if (!confirm(`Delete this ${config.singular.toLowerCase()} record? This cannot be undone.`)) return; if (backendAvailable) { try { await window.HMS_API.delete(`${apiPaths[name]}/${encodeURIComponent(id)}`); } catch (error) { if (!error.isNetworkError) { toast(error.message, 'dark'); return; } backendAvailable = false; } } setRecords(name, getRecords(name).filter(record => record[config.id] !== id)); logActivity(`${config.singular} ${id} deleted`, 'fa-trash'); toast(`${config.singular} deleted.`, 'dark'); renderCurrent(); }
+  async function deleteRecord(name, id) { if (isPatientUser) { toast('Patient access cannot delete records.', 'dark'); return; } const config = modules[name]; if (!confirm(`Delete this ${config.singular.toLowerCase()} record? This cannot be undone.`)) return; if (window.location.protocol !== 'file:') { try { await window.HMS_API.delete(`${apiPaths[name]}/${encodeURIComponent(id)}`); } catch (error) { toast(error.message, 'dark'); return; } } setRecords(name, getRecords(name).filter(record => record[config.id] !== id)); logActivity(`${config.singular} ${id} deleted`, 'fa-trash'); toast(`${config.singular} deleted.`, 'dark'); renderCurrent(); }
 
   /* Create a printer-friendly invoice for an existing bill. */
   function showInvoice(id) { const bill = getRecords('billing').find(item => item.billId === id); if (!bill) return; $('#invoiceContent').innerHTML = `<article class="invoice"><header class="invoice-header d-flex justify-content-between"><div><h3 class="invoice-title mb-1"><i class="fa-solid fa-heart-pulse me-2"></i>Heal Well Hospital</h3><p class="small text-muted mb-0">Compassionate care. Clear billing.</p></div><div class="text-end"><h5 class="mb-1">INVOICE</h5><span class="small text-muted">${escapeHtml(bill.billId)}<br>${escapeHtml(bill.createdAt || new Date().toLocaleDateString('en-IN'))}</span></div></header><section class="py-4"><div class="row"><div class="col-6"><small class="text-muted">BILLED TO</small><h6 class="mt-1">${escapeHtml(bill.patient)}</h6></div><div class="col-6 text-end"><small class="text-muted">PAYMENT STATUS</small><h6 class="mt-1 text-success">Paid / Recorded</h6></div></div></section><table class="table"><thead><tr><th>Description</th><th class="text-end">Amount</th></tr></thead><tbody><tr><td>Consultation Fee</td><td class="text-end">${currency(bill.consultationFee)}</td></tr><tr><td>Medicine Fee</td><td class="text-end">${currency(bill.medicineFee)}</td></tr><tr><td>Laboratory Fee</td><td class="text-end">${currency(bill.laboratoryFee)}</td></tr><tr class="invoice-total"><td>Total Payable</td><td class="text-end">${currency(bill.total)}</td></tr></tbody></table><p class="small text-muted mt-4 mb-0">Thank you for choosing Heal Well Hospital. This is a computer-generated invoice.</p></article>`; invoiceModal.show(); }

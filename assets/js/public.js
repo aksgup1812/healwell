@@ -64,9 +64,8 @@
     renderDoctors(doctors);
     setupSearch(doctors);
     try {
-      const baseUrl = window.HMS_API_URL || 'http://localhost:5000/api';
-      const response = await fetch(`${baseUrl}/public/doctors`);
-      if (response.ok) { const data = await response.json(); if (data.length) doctors = data; }
+      const data = await window.HMS_API.get('/public/doctors');
+      if (data.length) doctors = data;
     } catch (error) { /* The static homepage intentionally retains safe demo doctors offline. */ }
     if (doctors !== fallbackDoctors) renderDoctors(doctors);
   }

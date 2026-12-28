@@ -13,7 +13,8 @@ document.getElementById('registerForm').addEventListener('submit', async (event)
   const phone = document.getElementById('registerPhone').value.trim().replace(/\D/g, '');
   const password = document.getElementById('registerPassword').value;
   const accounts = JSON.parse(localStorage.getItem('hmsPatientAccounts') || '[]');
-  if (accounts.some((account) => account.phone === phone) || phone === '9999999999') {
+  const offlineDemo = window.location.protocol === 'file:';
+  if (offlineDemo && (accounts.some((account) => account.phone === phone) || phone === '9999999999')) {
     alert.textContent = 'An account already exists with this phone number.';
     alert.classList.remove('d-none');
     return;
@@ -21,17 +22,23 @@ document.getElementById('registerForm').addEventListener('submit', async (event)
   let account;
   try {
     const result = await window.HMS_API.post('/auth/register', { name, phone, password });
-    account = { ...result.user, phone, password, role: 'patient' };
+    account = result.user;
     window.HMS_API.setToken(result.token);
   } catch (error) {
-    if (!error.isNetworkError && !error.isBackendUnavailable) { alert.textContent = error.message; alert.classList.remove('d-none'); return; }
+    if (!offlineDemo) {
+      alert.textContent = error.isNetworkError || error.isBackendUnavailable || error.status === 404 ? 'The shared registration service is unavailable. Please try again shortly.' : error.message;
+      alert.classList.remove('d-none');
+      return;
+    }
     const patientId = `PATIENT-${Date.now()}`;
     account = { patientId, password, name, phone, role: 'patient' };
   }
   const patientId = account.patientId || `PATIENT-${Date.now()}`;
   account.patientId = patientId;
-  accounts.push(account);
-  localStorage.setItem('hmsPatientAccounts', JSON.stringify(accounts));
+  if (offlineDemo) {
+    accounts.push(account);
+    localStorage.setItem('hmsPatientAccounts', JSON.stringify(accounts));
+  }
   localStorage.setItem('hmsLoggedIn', 'true');
   localStorage.setItem('hmsUser', name);
   localStorage.setItem('hmsRole', 'patient');
