@@ -1,7 +1,8 @@
 /* Small reusable frontend client for the Heal Well Express API. */
 (() => {
   const hostedApi = 'https://heal-well-hospital-management-system-production.up.railway.app/api';
-  const configuredUrl = window.HMS_API_URL || (window.location.hostname.endsWith('.github.io') ? hostedApi : 'http://127.0.0.1:5000/api');
+  const localPreview = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+  const configuredUrl = window.HMS_API_URL || (localPreview ? 'http://127.0.0.1:5000/api' : hostedApi);
   const offlineDemo = window.location.protocol === 'file:';
   const tokenKey = 'hmsApiToken';
 

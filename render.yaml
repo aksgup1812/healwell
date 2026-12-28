@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: heal-well-hospital-management-system
+    runtime: static
+    branch: main
+    buildCommand: mkdir -p dist && cp *.html dist/ && cp -R assets dist/
+    staticPublishPath: ./dist
+    envVars:
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
