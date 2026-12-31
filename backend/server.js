@@ -153,7 +153,23 @@ app.get(['/', ...pages.map(page => `/${page}`)], (req, res) => {
 /* Convert unexpected errors into a consistent JSON response. */
 app.use((error, req, res, next) => { console.error(error); if (res.headersSent) return next(error); res.status(error.status || 500).json({ message: 'Server error.', detail: process.env.NODE_ENV === 'development' ? error.message : undefined }); });
 
+async function initializeAccounts() {
+  if (process.env.RENDER !== 'true') return initializeDemoAccounts();
+
+  const [admins] = await pool.execute("SELECT id FROM users WHERE role = 'admin' LIMIT 1");
+  if (admins.length) return;
+
+  const passwordHash = await bcrypt.hash(process.env.INITIAL_ADMIN_PASSWORD, 12);
+  await pool.execute(
+    "INSERT INTO users (username, password, role) VALUES ('admin', ?, 'admin')",
+    [passwordHash]
+  );
+}
+
 async function start() {
+  if (process.env.RENDER === 'true' && !process.env.INITIAL_ADMIN_PASSWORD) {
+    throw new Error('Set INITIAL_ADMIN_PASSWORD before starting on Render.');
+  }
   if (!process.env.JWT_SECRET) throw new Error('Set JWT_SECRET before starting the API.');
   const port = Number(process.env.PORT || 5000);
   app.listen(port, '0.0.0.0', () => console.log(`Heal Well API listening on port ${port}`));
@@ -162,9 +178,9 @@ async function start() {
       await testConnection();
       await initializeDatabase();
       await ensureSchemaUpgrades();
-      await initializeDemoAccounts();
+      await initializeAccounts();
       databaseReady = true;
-      console.log('MySQL database connected. Demo accounts are ready.');
+      console.log('MySQL database connected. Accounts are ready.');
     } catch (error) {
       console.error('MySQL setup failed:', error.code || error.name);
       await new Promise(resolve => setTimeout(resolve, 5000));
